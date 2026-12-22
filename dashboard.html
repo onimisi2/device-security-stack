@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device Grid</title>
+<!-- Pinned with Subresource Integrity: the browser refuses any altered copy. -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+      integrity="sha384-c6Rcwz4e4CITMbu/NBmnNS8yN2sC3cUElMEMfP3vqqKFp7GOYaaBBCqmaWBjmkjb" crossorigin="anonymous" referrerpolicy="no-referrer"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"
+        integrity="sha384-NElt3Op+9NBMCYaef5HxeJmU4Xeard/Lku8ek6hoPTvYkQPh3zLIrJP7KiRocsxO" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<style>
+  :root{
+    --bg:#0a0e14; --panel:#111823; --line:#1e2a3a; --txt:#dbe6f2; --dim:#6b7d93;
+    --on:#2ee6a6; --idle:#f5b445; --dark:#ff4d6d; --accent:#38bdf8;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);
+    font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;}
+  header{display:flex;align-items:center;justify-content:space-between;
+    padding:16px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap;gap:8px}
+  h1{font-size:16px;margin:0;letter-spacing:2px;text-transform:uppercase}
+  h1 .dot{color:var(--accent)}
+  .meta{font-size:12px;color:var(--dim)}
+  button{background:var(--panel);color:var(--txt);border:1px solid var(--line);
+    padding:7px 12px;border-radius:6px;cursor:pointer;font-family:inherit;font-size:12px}
+  button:hover{border-color:var(--accent)}
+  .wrap{display:grid;grid-template-columns:1fr;gap:16px;padding:16px 20px}
+  @media(min-width:900px){.wrap{grid-template-columns:360px 1fr}}
+  .cards{display:flex;flex-direction:column;gap:12px}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:14px 16px;position:relative;overflow:hidden}
+  .card .bar{position:absolute;left:0;top:0;bottom:0;width:4px}
+  .card h2{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:8px}
+  .pill{font-size:10px;padding:2px 8px;border-radius:20px;letter-spacing:1px}
+  .row{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);
+    padding:3px 0}
+  .row b{color:var(--txt);font-weight:500}
+  #map{height:420px;border:1px solid var(--line);border-radius:10px;background:#0c1118}
+  .empty{color:var(--dim);font-size:13px;padding:30px;text-align:center}
+  .overlay{position:fixed;inset:0;background:rgba(5,8,12,.92);display:flex;
+    align-items:center;justify-content:center;padding:20px;z-index:1000}
+  .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:24px;max-width:440px;width:100%}
+  .box h3{margin:0 0 6px;letter-spacing:1px}
+  .box p{color:var(--dim);font-size:13px;margin:0 0 16px;line-height:1.5}
+  label{display:block;font-size:12px;color:var(--dim);margin:12px 0 4px}
+  input{width:100%;background:#0a0f16;border:1px solid var(--line);color:var(--txt);
+    padding:9px 11px;border-radius:6px;font-family:inherit;font-size:13px}
+  .go{width:100%;margin-top:18px;background:var(--accent);color:#04121c;
+    border:none;font-weight:700;padding:11px;letter-spacing:1px}
+  .err{color:var(--dark);font-size:12px;margin-top:10px;min-height:16px}
+  .card.panic{border-color:var(--dark);box-shadow:0 0 14px #ff4d6d55}
+  .pbtn{margin-top:10px;width:100%;letter-spacing:1px;font-weight:700}
+  .pbtn.arm{border-color:var(--dark);color:var(--dark)}
+  .pbtn.off{background:var(--dark);color:#1a0006;border-color:var(--dark)}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Device Grid<span class="dot"> ●</span></h1>
+    <div class="meta" id="meta">Connecting…</div>
+  </div>
+  <div>
+    <button onclick="pull()">Refresh</button>
+    <button onclick="openSetup()">Settings</button>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="cards" id="cards"><div class="empty">Waiting for data…</div></div>
+  <div id="map"></div>
+</div>
+
+<div class="overlay" id="setup" style="display:none">
+  <div class="box">
+    <h3>CONNECT GRID</h3>
+    <p>Paste your silence-alarm web-app address (ends in <b>/exec</b>) and the
+       secret you set in it. These stay on this device only.</p>
+    <label>Web app address</label>
+    <input id="inUrl" placeholder="https://script.google.com/macros/s/.../exec">
+    <label>Secret key</label>
+    <input id="inKey" placeholder="your SECRET">
+    <button class="go" onclick="saveSetup()">CONNECT</button>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<script>
+var LS_URL='grid_url', LS_KEY='grid_key';
+var map, markers={};
+
+function getCfg(){return {url:localStorage.getItem(LS_URL),key:localStorage.getItem(LS_KEY)};}
+function openSetup(){
+  var c=getCfg();
+  document.getElementById('inUrl').value=c.url||'';
+  document.getElementById('inKey').value=c.key||'';
+  document.getElementById('setup').style.display='flex';
+}
+function saveSetup(){
+  var u=document.getElementById('inUrl').value.trim();
+  var k=document.getElementById('inKey').value.trim();
+  if(!u||!k){document.getElementById('err').textContent='Both fields are required.';return;}
+  localStorage.setItem(LS_URL,u);localStorage.setItem(LS_KEY,k);
+  document.getElementById('setup').style.display='none';
+  pull();
+}
+
+// JSONP request (works cross-origin from a browser)
+function jsonp(params,done,fail){
+  var c=getCfg();
+  var cb='__grid_'+Date.now()+'_'+Math.floor(Math.random()*1e6);
+  window[cb]=function(data){ delete window[cb]; done(data); };
+  var q='';for(var k in params){q+='&'+k+'='+encodeURIComponent(params[k]);}
+  var s=document.createElement('script');
+  s.src=c.url+'?key='+encodeURIComponent(c.key)+q+'&callback='+cb+'&_='+Date.now();
+  s.onerror=fail;
+  document.body.appendChild(s);
+  setTimeout(function(){if(s.parentNode)s.parentNode.removeChild(s);},10000);
+}
+function pull(){
+  var c=getCfg();
+  if(!c.url||!c.key){document.getElementById('setup').style.display='flex';return;}
+  document.getElementById('meta').textContent='Updating…';
+  jsonp({action:'status'},render,function(){document.getElementById('meta').textContent='Connection failed — check Settings.';});
+}
+// Flip panic mode for one device. The laptop picks it up on its next
+// check-in (within 5 min) and then reports every 15 min until turned off.
+function setPanic(name,on,btn){
+  btn.disabled=true;btn.textContent='…';
+  jsonp({action:'panic',device:name,on:on?'1':'0'},function(r){
+    if(r.error){document.getElementById('meta').textContent='Panic change denied: '+r.error;}
+    pull();
+  },function(){btn.disabled=false;document.getElementById('meta').textContent='Panic change failed — try again.';});
+}
+function esc(t){return String(t).replace(/[&<>"']/g,function(ch){return '&#'+ch.charCodeAt(0)+';';});}
+
+function state(mins,limit){
+  if(mins<=15) return {k:'ONLINE',c:'var(--on)'};
+  if(mins<=(limit||60)) return {k:'IDLE',c:'var(--idle)'};
+  return {k:'DARK',c:'var(--dark)'};
+}
+function ago(m){
+  if(m<1)return 'just now'; if(m<60)return m+' min ago';
+  var h=Math.floor(m/60); if(h<24)return h+' hr ago';
+  return Math.floor(h/24)+' d ago';
+}
+
+function render(data){
+  if(data.error){document.getElementById('meta').textContent='Denied — wrong key. Open Settings.';return;}
+  var now=new Date();
+  document.getElementById('meta').textContent='Updated '+now.toLocaleTimeString()+
+    ' · '+data.devices.length+' device(s)';
+  var limit=data.silenceMinutes||60;
+  var cards=document.getElementById('cards');
+  if(!data.devices.length){cards.innerHTML='<div class="empty">No devices have checked in yet.</div>';return;}
+  data.devices.sort(function(a,b){return a.minutesAgo-b.minutesAgo;});
+  cards.innerHTML='';
+  var pts=[];
+  data.devices.forEach(function(d){
+    var st=state(d.minutesAgo,limit);
+    var card=document.createElement('div');card.className='card'+(d.panic?' panic':'');
+    card.innerHTML=
+      '<div class="bar" style="background:'+st.c+'"></div>'+
+      '<h2>'+esc(d.name)+'<span class="pill" style="background:'+st.c+'22;color:'+st.c+'">'+st.k+'</span>'+
+        (d.panic?'<span class="pill" style="background:var(--dark);color:#1a0006">PANIC</span>':'')+'</h2>'+
+      '<div class="row"><span>Last seen</span><b>'+ago(d.minutesAgo)+'</b></div>'+
+      '<div class="row"><span>Battery</span><b>'+esc(d.battery||'—')+'</b></div>'+
+      '<div class="row"><span>Wi-Fi</span><b>'+esc(d.wifi||'—')+'</b></div>'+
+      '<div class="row"><span>Location</span><b>'+esc(d.city||'—')+'</b></div>'+
+      (d.lat&&d.lon?'<div class="row"><span></span><b><a style="color:var(--accent)" target="_blank" href="https://maps.google.com/?q='+encodeURIComponent(d.lat)+','+encodeURIComponent(d.lon)+'">open in maps ↗</a></b></div>':'');
+    var b=document.createElement('button');
+    b.className='pbtn '+(d.panic?'off':'arm');
+    b.textContent=d.panic?'STAND DOWN (end panic)':'PANIC — track every 15 min';
+    b.onclick=function(){setPanic(d.name,!d.panic,b);};
+    card.appendChild(b);
+    cards.appendChild(card);
+    if(d.lat&&d.lon) pts.push(d);
+  });
+  drawMap(pts,limit);
+}
+
+function drawMap(pts,limit){
+  if(!map){
+    map=L.map('map',{attributionControl:false}).setView([20,0],2);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19}).addTo(map);
+  }
+  Object.keys(markers).forEach(function(k){map.removeLayer(markers[k]);});
+  markers={};
+  var group=[];
+  pts.forEach(function(d){
+    var st=state(d.minutesAgo,limit);
+    var icon=L.divIcon({className:'',html:'<div style="width:16px;height:16px;border-radius:50%;background:'+st.c+';border:2px solid #04121c;box-shadow:0 0 8px '+st.c+'"></div>'});
+    var m=L.marker([d.lat,d.lon],{icon:icon}).addTo(map).bindPopup('<b>'+esc(d.name)+'</b><br>'+esc(d.city||'')+'<br>'+st.k+(d.panic?' · PANIC':''));
+    markers[d.name]=m;group.push([d.lat,d.lon]);
+  });
+  if(group.length===1) map.setView(group[0],13);
+  else if(group.length>1) map.fitBounds(group,{padding:[40,40]});
+}
+
+// boot
+if(!getCfg().url){document.getElementById('setup').style.display='flex';}
+else{pull();}
+setInterval(pull,30000);
+</script>
+</body>
+</html>

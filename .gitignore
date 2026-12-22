@@ -1,0 +1,13 @@
+# Real secrets - never commit
+config.json
+
+# Runtime state the scripts create
+state/
+
+# Live position fixes and local logs
+location/
+*.log
+
+# OS noise
+Thumbs.db
+desktop.ini
